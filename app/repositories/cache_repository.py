@@ -1,5 +1,5 @@
 # app/repositories/cache_repository.py
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import List, Dict, Any, Optional
 import logging
 from app.database.mongodb import get_db
@@ -13,25 +13,26 @@ class CacheRepository:
     def __init__(self):
         self.db = None
         self.cache_collection = None
-        self._ensure_connection()
+        # DO NOT call _ensure_connection here - lazy loading
     
     def _ensure_connection(self):
-        """Ensure database connection is established"""
+        """Ensure database connection is established (lazy loading)"""
         try:
             if self.db is None:
                 self.db = get_db()
                 self.cache_collection = self.db["weather_cache"]
+            return True
         except Exception as e:
             logger.error(f"Failed to connect to database: {e}")
-            raise
+            return False
     
     def save_forecast_cache(self, location: str, forecast_data: List[Dict[str, Any]]) -> int:
-        """
-        Save forecast data to cache with TTL
-        Each forecast day gets its own document for proper expiration
-        """
+        """Save forecast data to cache with TTL"""
+        if not self._ensure_connection():
+            logger.error(f"Cannot save cache: database not connected")
+            return 0
+            
         try:
-            self._ensure_connection()
             saved_count = 0
             now = datetime.utcnow()
             
@@ -39,7 +40,6 @@ class CacheRepository:
                 day_data["cached_at"] = now
                 day_data["source"] = "weather_api"
                 
-                # Use upsert to avoid duplicates within cache window
                 result = self.cache_collection.update_one(
                     {
                         "location": location,
@@ -58,13 +58,12 @@ class CacheRepository:
             return 0
     
     def get_cached_forecast(self, location: str, days: int = 7) -> List[Dict[str, Any]]:
-        """
-        Get cached forecast for a location (only if not expired)
-        MongoDB TTL automatically handles expiration
-        """
-        try:
-            self._ensure_connection()
+        """Get cached forecast for a location (only if not expired)"""
+        if not self._ensure_connection():
+            logger.error(f"Cannot get cached forecast: database not connected")
+            return []
             
+        try:
             today = datetime.utcnow().date()
             
             cursor = self.cache_collection.find(
@@ -89,12 +88,12 @@ class CacheRepository:
             return []
     
     def delete_cached_forecast(self, location: str) -> int:
-        """
-        Manually delete cached forecast for a location
-        Useful for forcing refresh
-        """
+        """Manually delete cached forecast for a location"""
+        if not self._ensure_connection():
+            logger.error(f"Cannot delete cache: database not connected")
+            return 0
+            
         try:
-            self._ensure_connection()
             result = self.cache_collection.delete_many({"location": location})
             logger.info(f"Manually deleted {result.deleted_count} cached records for {location}")
             return result.deleted_count
@@ -103,16 +102,22 @@ class CacheRepository:
             return 0
     
     def get_cache_stats(self) -> Dict[str, Any]:
-        """
-        Get cache statistics for monitoring
-        """
-        try:
-            self._ensure_connection()
+        """Get cache statistics for monitoring"""
+        if not self._ensure_connection():
+            logger.error(f"Cannot get cache stats: database not connected")
+            return {
+                "total_cache_entries": 0,
+                "unique_locations": 0,
+                "oldest_cache": None,
+                "newest_cache": None,
+                "average_age_hours": 0,
+                "error": "Database not connected"
+            }
             
+        try:
             total_count = self.cache_collection.count_documents({})
             unique_locations = len(self.cache_collection.distinct("location"))
             
-            # Get oldest and newest cache entries
             oldest = self.cache_collection.find_one({}, sort=[("cached_at", 1)])
             newest = self.cache_collection.find_one({}, sort=[("cached_at", -1)])
             
@@ -124,7 +129,7 @@ class CacheRepository:
                         "$avg": {
                             "$divide": [
                                 {"$subtract": [datetime.utcnow(), "$cached_at"]},
-                                3600000  # Convert milliseconds to hours
+                                3600000
                             ]
                         }
                     }
@@ -154,5 +159,5 @@ class CacheRepository:
             }
 
 
-# Singleton instance
+# Singleton instance - will connect only when first used
 cache_repository = CacheRepository()

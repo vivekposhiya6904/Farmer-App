@@ -2,8 +2,11 @@
 from fastapi import APIRouter, HTTPException, status, Path, Query
 from typing import Optional
 import logging
+from datetime import datetime
 from app.services.weather_service import weather_service
 from app.repositories.weather_repository import weather_repository
+from app.repositories.cache_repository import cache_repository
+from app.scheduler.weather_scheduler import get_scheduler_status
 from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -11,21 +14,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/weather", tags=["Weather"])
 
 
-@router.get(
-    "/live/{location}",
-    status_code=status.HTTP_200_OK,
-    summary="Get current weather",
-    description="Get real-time current weather for any location (city or village)"
-)
+@router.get("/live/{location}", status_code=status.HTTP_200_OK)
 async def get_current_weather(
-    location: str = Path(..., description="Location name (e.g., Rajkot, Balagam, Keshod)", min_length=2, max_length=100)
+    location: str = Path(..., description="Location name", min_length=2, max_length=100)
 ):
-    """
-    Get current weather:
-    - **location**: Any valid location (city or village)
-    
-    Returns real-time weather data directly from WeatherAPI.
-    """
+    """Get real-time current weather for any location"""
     try:
         weather_data = await weather_service.get_current_weather(location)
         
@@ -38,7 +31,12 @@ async def get_current_weather(
         return {
             "success": True,
             "message": "Current weather retrieved successfully",
-            "data": weather_data
+            "data": weather_data,
+            "meta": {
+                "location": location,
+                "timestamp": datetime.utcnow().isoformat(),
+                "source": "weather_api_live"
+            }
         }
         
     except HTTPException:
@@ -51,95 +49,133 @@ async def get_current_weather(
         )
 
 
-@router.get(
-    "/forecast/{location}",
-    status_code=status.HTTP_200_OK,
-    summary="Get weather forecast",
-    description="Get 7-day weather forecast from database (no API call)"
-)
+@router.get("/forecast/{location}", status_code=status.HTTP_200_OK)
 async def get_forecast(
     location: str = Path(..., description="Location name", min_length=2, max_length=100),
-    days: int = Query(7, ge=1, le=7, description="Number of forecast days (1-7)")
+    days: int = Query(7, ge=1, le=7, description="Number of forecast days (1-7)"),
+    force_refresh: bool = Query(False, description="Force refresh cache for dynamic locations")
 ):
     """
-    Get weather forecast:
-    - **location**: Any valid location
-    - **days**: Number of days (default: 7, max: 7)
-    
-    Returns forecast data from MongoDB. No external API call is made.
+    Get weather forecast with intelligent caching:
+    - Tracked locations: Permanent storage, updated by scheduler
+    - Dynamic locations: 24-hour TTL cache, auto-deleted
     """
     try:
-        forecast_data = await weather_service.get_forecast_from_db(location, days)
+        location = location.strip().title()
         
-        if not forecast_data:
-            return {
-                "success": True,
-                "message": f"No forecast data available for {location}. Forecast will be generated soon.",
-                "data": {
-                    "location": location,
-                    "forecast": [],
-                    "last_updated": None
+        # Handle force refresh for dynamic locations
+        if force_refresh and location not in settings.TRACKED_LOCATIONS:
+            logger.info(f"Force refreshing cache for {location}")
+            saved_count = await weather_service.refresh_cache_for_location(location)
+            
+            if saved_count > 0:
+                return {
+                    "success": True,
+                    "message": f"Cache refreshed successfully for {location}",
+                    "data": {
+                        "location": location,
+                        "records_refreshed": saved_count,
+                        "ttl_hours": settings.CACHE_TTL_HOURS,
+                        "is_tracked": False
+                    },
+                    "meta": {
+                        "timestamp": datetime.utcnow().isoformat(),
+                        "source": "api_fresh"
+                    }
                 }
+        
+        # Get forecast with caching strategy
+        result = await weather_service.get_forecast_with_cache(location, days)
+        
+        if result.get("source") == "error":
+            return {
+                "success": False,
+                "message": f"Failed to retrieve forecast for {location}",
+                "data": result
             }
         
-        # Get last updated time
-        last_updated = None
-        if forecast_data:
-            last_updated = forecast_data[0].get("updated_at")
+        response_data = {
+            "location": location,
+            "forecast": result.get("forecast", []),
+            "is_tracked": location in settings.TRACKED_LOCATIONS
+        }
+        
+        if result.get("source") == "permanent_storage":
+            response_data["last_updated"] = result.get("last_updated")
+            response_data["source_type"] = "permanent_storage"
+            response_data["update_frequency"] = "every 6 hours (scheduler)"
+        elif result.get("source") == "cache":
+            response_data["cached_at"] = result.get("cached_at")
+            response_data["ttl_hours"] = settings.CACHE_TTL_HOURS
+            response_data["source_type"] = "ttl_cache"
+        elif result.get("source") == "api_fresh":
+            response_data["cached_at"] = result.get("cached_at")
+            response_data["ttl_hours"] = settings.CACHE_TTL_HOURS
+            response_data["source_type"] = "api_fresh"
+        elif result.get("source") == "api_fallback":
+            response_data["last_updated"] = result.get("last_updated")
+            response_data["source_type"] = "api_fallback"
         
         return {
             "success": True,
             "message": "Forecast retrieved successfully",
-            "data": {
-                "location": location,
-                "forecast": forecast_data,
-                "last_updated": last_updated
+            "data": response_data,
+            "meta": {
+                "timestamp": datetime.utcnow().isoformat(),
+                "source": result.get("source"),
+                "days_requested": days,
+                "days_returned": len(result.get("forecast", []))
             }
         }
         
     except Exception as e:
-        logger.error(f"Error in get_forecast for {location}: {e}")
+        logger.error(f"Error in get_forecast for {location}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to retrieve forecast: {str(e)}"
         )
 
 
-@router.post(
-    "/refresh/{location}",
-    status_code=status.HTTP_200_OK,
-    summary="Refresh forecast",
-    description="Force refresh forecast for a location from WeatherAPI"
-)
+@router.post("/refresh/{location}", status_code=status.HTTP_200_OK)
 async def refresh_forecast(
     location: str = Path(..., description="Location name", min_length=2, max_length=100)
 ):
-    """
-    Refresh forecast:
-    - **location**: Any valid location
-    
-    Fetches latest forecast from WeatherAPI and updates MongoDB.
-    """
+    """Force refresh forecast for a location from WeatherAPI"""
     try:
-        saved_count = await weather_service.refresh_forecast(location)
+        location = location.strip().title()
         
-        if saved_count == 0:
-            return {
-                "success": False,
-                "message": f"Failed to refresh forecast for {location}. Please check the location name.",
-                "data": {
-                    "location": location,
-                    "days_updated": 0
+        if location in settings.TRACKED_LOCATIONS:
+            saved_count = await weather_service.save_forecast(location, 7)
+            if saved_count > 0:
+                return {
+                    "success": True,
+                    "message": f"Permanent forecast refreshed for {location}",
+                    "data": {
+                        "location": location,
+                        "days_updated": saved_count,
+                        "is_tracked": True,
+                        "storage": "permanent"
+                    }
                 }
-            }
+        else:
+            saved_count = await weather_service.refresh_cache_for_location(location)
+            if saved_count > 0:
+                return {
+                    "success": True,
+                    "message": f"Cache refreshed for {location}",
+                    "data": {
+                        "location": location,
+                        "days_updated": saved_count,
+                        "is_tracked": False,
+                        "storage": "ttl_cache",
+                        "ttl_hours": settings.CACHE_TTL_HOURS
+                    }
+                }
         
         return {
-            "success": True,
-            "message": f"Forecast refreshed successfully for {location}",
-            "data": {
-                "location": location,
-                "days_updated": saved_count
-            }
+            "success": False,
+            "message": f"Failed to refresh forecast for {location}",
+            "data": {"location": location, "days_updated": 0}
         }
         
     except Exception as e:
@@ -150,32 +186,27 @@ async def refresh_forecast(
         )
 
 
-@router.get(
-    "/alerts/{location}",
-    status_code=status.HTTP_200_OK,
-    summary="Get weather alerts",
-    description="Get pending weather alerts for a location"
-)
+@router.get("/alerts/{location}", status_code=status.HTTP_200_OK)
 async def get_weather_alerts(
-    location: str = Path(..., description="Location name", min_length=2, max_length=100)
+    location: str = Path(..., description="Location name", min_length=2, max_length=100),
+    limit: int = Query(10, ge=1, le=50, description="Maximum number of alerts")
 ):
-    """
-    Get weather alerts:
-    - **location**: Location name
-    
-    Returns pending alerts (rain alerts) for the specified location.
-    """
+    """Get pending weather alerts for a location"""
     try:
-        alerts = weather_repository.get_unsent_notifications()
-        location_alerts = [alert for alert in alerts if alert.get("location") == location]
+        location = location.strip().title()
+        notifications = weather_repository.get_notifications_by_location(location)
+        
+        if len(notifications) > limit:
+            notifications = notifications[:limit]
         
         return {
             "success": True,
             "message": "Alerts retrieved successfully",
             "data": {
                 "location": location,
-                "alerts": location_alerts,
-                "count": len(location_alerts)
+                "alerts": notifications,
+                "count": len(notifications),
+                "has_pending": any(not n.get("sent", False) for n in notifications)
             }
         }
         
@@ -187,23 +218,164 @@ async def get_weather_alerts(
         )
 
 
-@router.get(
-    "/locations/tracked",
-    status_code=status.HTTP_200_OK,
-    summary="Get tracked locations",
-    description="Get list of locations that are automatically updated by scheduler"
-)
+@router.get("/locations/tracked", status_code=status.HTTP_200_OK)
 async def get_tracked_locations():
-    """
-    Get tracked locations:
-    Returns list of locations that the scheduler updates automatically.
-    """
+    """Get list of locations that are automatically updated by scheduler"""
     return {
         "success": True,
         "message": "Tracked locations retrieved successfully",
         "data": {
             "locations": settings.TRACKED_LOCATIONS,
             "count": len(settings.TRACKED_LOCATIONS),
-            "update_interval_hours": settings.WEATHER_UPDATE_HOURS
+            "update_interval_hours": settings.WEATHER_UPDATE_HOURS,
+            "storage_type": "permanent",
+            "description": "These locations are updated automatically by scheduler every 6 hours"
         }
     }
+
+
+@router.get("/cache/stats", status_code=status.HTTP_200_OK)
+async def get_cache_stats():
+    """Get cache statistics for monitoring"""
+    try:
+        stats = cache_repository.get_cache_stats()
+        
+        return {
+            "success": True,
+            "message": "Cache statistics retrieved successfully",
+            "data": {
+                **stats,
+                "ttl_hours": settings.CACHE_TTL_HOURS,
+                "ttl_seconds": settings.CACHE_TTL_HOURS * 3600,
+                "tracked_locations_count": len(settings.TRACKED_LOCATIONS),
+                "tracked_locations": settings.TRACKED_LOCATIONS,
+                "cache_collection": "weather_cache",
+                "permanent_collection": "weather_forecasts"
+            },
+            "meta": {
+                "timestamp": datetime.utcnow().isoformat(),
+                "note": "Cache entries auto-delete after TTL expires"
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Error getting cache stats: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to retrieve cache stats: {str(e)}"
+        )
+
+
+@router.delete("/cache/{location}", status_code=status.HTTP_200_OK)
+async def clear_cache(
+    location: str = Path(..., description="Location name", min_length=2, max_length=100)
+):
+    """Manually clear cached forecast for a dynamic location"""
+    try:
+        location = location.strip().title()
+        
+        if location in settings.TRACKED_LOCATIONS:
+            return {
+                "success": False,
+                "message": f"Cannot clear cache for tracked location: {location}",
+                "data": {
+                    "location": location,
+                    "is_tracked": True,
+                    "suggestion": "Use POST /api/weather/refresh endpoint instead"
+                }
+            }
+        
+        deleted_count = cache_repository.delete_cached_forecast(location)
+        
+        return {
+            "success": True,
+            "message": f"Cache cleared for {location}",
+            "data": {
+                "location": location,
+                "records_deleted": deleted_count,
+                "is_tracked": False,
+                "ttl_hours": settings.CACHE_TTL_HOURS
+            },
+            "meta": {
+                "timestamp": datetime.utcnow().isoformat(),
+                "note": "Next request will fetch fresh data from WeatherAPI"
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Error clearing cache for {location}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to clear cache: {str(e)}"
+        )
+
+
+@router.get("/scheduler/status", status_code=status.HTTP_200_OK)
+async def get_scheduler_status_endpoint():
+    """Get current weather scheduler status for monitoring"""
+    try:
+        status = get_scheduler_status()
+        
+        return {
+            "success": True,
+            "message": "Scheduler status retrieved successfully",
+            "data": status,
+            "meta": {
+                "timestamp": datetime.utcnow().isoformat(),
+                "cache_ttl_hours": settings.CACHE_TTL_HOURS
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Error getting scheduler status: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to retrieve scheduler status: {str(e)}"
+        )
+
+
+@router.get("/health", status_code=status.HTTP_200_OK)
+async def weather_health_check():
+    """Weather module health check"""
+    try:
+        from app.database.mongodb import get_db
+        db = get_db()
+        
+        has_api_key = bool(settings.WEATHER_API_KEY and settings.WEATHER_API_KEY != "")
+        
+        collections_status = {
+            "weather_forecasts": "weather_forecasts" in db.list_collection_names(),
+            "weather_cache": "weather_cache" in db.list_collection_names(),
+            "weather_notifications": "weather_notifications" in db.list_collection_names()
+        }
+        
+        forecast_count = weather_repository.forecast_collection.count_documents({}) if weather_repository.forecast_collection else 0
+        cache_count = cache_repository.cache_collection.count_documents({}) if cache_repository.cache_collection else 0
+        
+        return {
+            "success": True,
+            "status": "healthy",
+            "data": {
+                "api_key_configured": has_api_key,
+                "collections": collections_status,
+                "statistics": {
+                    "permanent_forecast_count": forecast_count,
+                    "cache_entries": cache_count,
+                    "tracked_locations": len(settings.TRACKED_LOCATIONS)
+                },
+                "scheduler": get_scheduler_status()
+            },
+            "meta": {
+                "timestamp": datetime.utcnow().isoformat(),
+                "mode": "production" if has_api_key else "development_mock"
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in weather health check: {e}")
+        return {
+            "success": False,
+            "status": "unhealthy",
+            "error": str(e),
+            "meta": {"timestamp": datetime.utcnow().isoformat()}
+        }

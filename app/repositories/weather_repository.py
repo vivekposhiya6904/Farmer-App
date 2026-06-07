@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 class WeatherRepository:
     """Repository for weather data operations - LAZY LOADING"""
-    
+
     def __init__(self):
         self.db = None
         self.forecast_collection = None
@@ -28,6 +28,8 @@ class WeatherRepository:
         except Exception as e:
             logger.error(f"Failed to connect to database: {e}")
             return False
+    
+    # ... rest of your methods (each should call self._ensure_connection() first)
     
     def save_forecast(self, location: str, forecast_data: List[Dict[str, Any]]) -> int:
         """
