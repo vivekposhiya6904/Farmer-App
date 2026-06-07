@@ -79,6 +79,24 @@ def create_indexes():
         weather_notifications_collection.create_index("sent")
         weather_notifications_collection.create_index("created_at")
         logger.info("✅ Created indexes for weather_notifications collection")
+
+        # Add after existing weather indexes:
+
+        # Cache collection indexes with TTL
+        cache_collection = db["weather_cache"]
+        cache_collection.create_index([("location", 1), ("forecast_date", 1)], unique=True)
+        logger.info("✅ Created unique index on weather_cache (location, forecast_date)")
+
+        # TTL index for auto-deletion after 24 hours
+        cache_collection.create_index(
+            "cached_at", 
+            expireAfterSeconds=86400  # 24 hours
+        )
+        logger.info("✅ Created TTL index on weather_cache.cached_at (expires after 24 hours)")
+
+        # Additional index for location-based queries
+        cache_collection.create_index([("location", 1), ("cached_at", -1)])
+        logger.info("✅ Created compound index on weather_cache (location, cached_at)")
         
     except Exception as e:
         logger.error(f"❌ Error creating indexes: {e}")

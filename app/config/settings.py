@@ -27,6 +27,10 @@ class Settings:
     # Weather Scheduler settings
     WEATHER_UPDATE_HOURS: int = int(os.getenv("WEATHER_UPDATE_HOURS", "6"))
     RAIN_ALERT_THRESHOLD: int = int(os.getenv("RAIN_ALERT_THRESHOLD", "80"))
+
+    # Cache settings
+    CACHE_TTL_HOURS: int = int(os.getenv("CACHE_TTL_HOURS", "24"))
+
     
     # Tracked locations for weather
     TRACKED_LOCATIONS: List[str] = [
@@ -56,5 +60,8 @@ class Settings:
         # Weather API key is optional - system will work without it (returns mock data)
         if not self.WEATHER_API_KEY:
             print("⚠️ WEATHER_API_KEY not set. Weather features will use mock data.")
+
+    # Add to Settings class:
+
 
 settings = Settings()

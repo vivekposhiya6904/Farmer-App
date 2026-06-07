@@ -186,6 +186,21 @@ class WeatherRepository:
         except Exception as e:
             logger.error(f"Error getting unsent notifications: {e}")
             return []
+        
+    # Add this method to WeatherRepository class
+
+    def delete_forecasts_by_location(self, location: str) -> int:
+        """
+        Delete all forecasts for a specific location (used for clean refresh)
+        """
+        try:
+            self._ensure_connection()
+            result = self.forecast_collection.delete_many({"location": location})
+            logger.info(f"Deleted {result.deleted_count} forecast records for {location}")
+            return result.deleted_count
+        except Exception as e:
+            logger.error(f"Error deleting forecasts for {location}: {e}")
+            return 0
 
 
 # Singleton instance - will connect only when first used
