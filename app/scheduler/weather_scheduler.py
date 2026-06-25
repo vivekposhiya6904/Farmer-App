@@ -10,6 +10,7 @@ from app.config.settings import settings
 from app.services.weather_service import weather_service
 from app.repositories.weather_repository import weather_repository
 
+
 logger = logging.getLogger(__name__)
 
 # Create global scheduler

@@ -54,11 +54,21 @@ class RefreshTokenSchema(BaseModel):
     """Refresh token request schema"""
     refresh_token: str
 
+class UserInfoSchema(BaseModel):
+    """UserInfo schema for registration response"""
+    id: str
+    full_name: str
+    email: str
+    mobile: str
+    is_active: bool
+
 class TokenResponseSchema(BaseModel):
     """Token response schema"""
     access_token: str
     refresh_token: Optional[str] = None
     token_type: str = "bearer"
+    expires_in: Optional[int] = None
+    user: Optional[UserInfoSchema] = None
 
 class UserResponseSchema(BaseModel):
     """User profile response schema"""
@@ -90,3 +100,11 @@ class SuccessResponseSchema(BaseModel):
     """Success response schema"""
     message: str
     data: Optional[dict] = None
+
+class UserRegisterResponseSchema(BaseModel):
+    """User registration response schema"""
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: UserInfoSchema

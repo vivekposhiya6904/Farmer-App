@@ -7,6 +7,7 @@ from app.models.user_model import UserModel
 from app.utils.security import security
 from app.database.mongodb import get_db
 from pymongo.errors import DuplicateKeyError
+from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +34,10 @@ class AuthService:
             if self.user_model is None:
                 raise Exception("Database not available. Please try again later.")
     
-    def register_user(self, user_data: Dict[str, Any]) -> Tuple[bool, Optional[str], Optional[str]]:
+    def register_user(self, user_data: Dict[str, Any]) -> Tuple[bool, Optional[Dict[str, Any]], Optional[str]]:
         """
-        Register a new user
-        Returns: (success, user_id, error_message)
+        Register a new user and generate JWT tokens
+        Returns: (success, auth_data, error_message)
         """
         self._ensure_model()
         
@@ -84,7 +85,27 @@ class AuthService:
             
             # Insert user
             user_id = self.user_model.create_user(user_doc)
-            return True, user_id, None
+            
+            # Generate JWT Access and Refresh tokens
+            token_data = {"sub": user_id, "email": user_doc["email"]}
+            access_token = security.create_access_token(token_data)
+            refresh_token = security.create_refresh_token(token_data)
+            
+            auth_data = {
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "token_type": "bearer",
+                "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+                "user": {
+                    "id": user_id,
+                    "full_name": user_doc["full_name"],
+                    "email": user_doc["email"],
+                    "mobile": user_doc["mobile"],
+                    "is_active": user_doc["is_active"]
+                }
+            }
+            
+            return True, auth_data, None
             
         except DuplicateKeyError as e:
             logger.error(f"Duplicate key error: {e}")
@@ -125,7 +146,15 @@ class AuthService:
             tokens = {
                 "access_token": access_token,
                 "refresh_token": refresh_token,
-                "token_type": "bearer"
+                "token_type": "bearer",
+                "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+                "user": {
+                    "id": user["_id"],
+                    "full_name": user["full_name"],
+                    "email": user["email"],
+                    "mobile": user["mobile"],
+                    "is_active": user.get("is_active", True)
+                }
             }
             
             return True, tokens, None

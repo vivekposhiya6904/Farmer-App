@@ -6,7 +6,8 @@ from app.schemas.auth_schema import (
     RefreshTokenSchema,
     TokenResponseSchema,
     UserResponseSchema,
-    SuccessResponseSchema
+    SuccessResponseSchema,
+    UserRegisterResponseSchema
 )
 from app.services.auth_service import auth_service
 from app.utils.auth_middleware import JWTBearer, get_current_user
@@ -16,7 +17,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 @router.post(
     "/register",
-    response_model=SuccessResponseSchema,
+    response_model=UserRegisterResponseSchema,
     status_code=status.HTTP_201_CREATED,
     summary="Register a new user",
     description="Create a new user account with full name, email, mobile, and password"
@@ -30,18 +31,21 @@ async def register_user(user_data: UserRegisterSchema):
     - **password**: Strong password with uppercase, lowercase, digit, special char
     - **confirm_password**: Must match password
     """
-    success, user_id, error = auth_service.register_user(user_data.dict())
+    success, auth_data, error = auth_service.register_user(user_data.dict())
     
     if not success:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=error
         )
-    
-    return SuccessResponseSchema(
-        message="User registered successfully",
-        data={"user_id": user_id}
-    )
+
+    if auth_data is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Registration succeeded but no authentication data was returned."
+        )
+
+    return UserRegisterResponseSchema(**auth_data)
 
 @router.post(
     "/login",
@@ -57,17 +61,24 @@ async def login_user(credentials: UserLoginSchema):
     - **password**: Account password
     """
     success, tokens, error = auth_service.login_user(
-        credentials.email, 
+        credentials.email,
         credentials.password
     )
-    
+
     if not success:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=error,
             headers={"WWW-Authenticate": "Bearer"}
         )
-    
+
+    # Safety check (fixes Pylance type warning)
+    if tokens is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Login succeeded but no authentication tokens were returned."
+        )
+
     return TokenResponseSchema(**tokens)
 
 @router.post(
@@ -80,18 +91,28 @@ async def login_user(credentials: UserLoginSchema):
 async def refresh_token(refresh_data: RefreshTokenSchema):
     """
     Refresh access token:
-    - **refresh_token**: Valid refresh token from login
+    - **refresh_token**: Valid refresh token
     """
-    success, tokens, error = auth_service.refresh_access_token(refresh_data.refresh_token)
-    
+    success, tokens, error = auth_service.refresh_access_token(
+        refresh_data.refresh_token
+    )
+
     if not success:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=error,
             headers={"WWW-Authenticate": "Bearer"}
         )
-    
+
+    # Safety check (fixes Pylance type warning)
+    if tokens is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Token refresh succeeded but no tokens were returned."
+        )
+
     return TokenResponseSchema(**tokens)
+
 
 @router.get(
     "/me",
