@@ -8,3 +8,7 @@ env/
 .venv/
 
 .vscode/
+
+token.json
+
+client_secret.json

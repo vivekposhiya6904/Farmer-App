@@ -1,6 +1,7 @@
 # app/repositories/cache_repository.py
 from datetime import datetime
 from typing import List, Dict, Any, Optional
+from pymongo import UpdateOne
 import logging
 from app.database.mongodb import get_db
 
@@ -27,31 +28,34 @@ class CacheRepository:
             return False
     
     def save_forecast_cache(self, location: str, forecast_data: List[Dict[str, Any]]) -> int:
-        """Save forecast data to cache with TTL"""
+        """Save forecast data to cache with TTL using bulk write"""
         if not self._ensure_connection():
             logger.error(f"Cannot save cache: database not connected")
             return 0
             
         try:
-            saved_count = 0
+            operations = []
             now = datetime.utcnow()
             
             for day_data in forecast_data:
                 day_data["cached_at"] = now
                 day_data["source"] = "weather_api"
                 
-                result = self.cache_collection.update_one(
+                operations.append(UpdateOne(
                     {
                         "location": location,
                         "forecast_date": day_data["forecast_date"]
                     },
                     {"$set": day_data},
                     upsert=True
-                )
-                saved_count += 1
+                ))
             
-            logger.info(f"Cached {saved_count} forecast records for {location}")
-            return saved_count
+            if operations:
+                result = self.cache_collection.bulk_write(operations, ordered=False)
+                saved_count = (result.modified_count or 0) + (result.upserted_count or 0) + (result.matched_count or 0)
+                logger.info(f"Bulk cached {saved_count} forecast records for {location}")
+                return len(forecast_data)
+            return 0
             
         except Exception as e:
             logger.error(f"Error saving cache for {location}: {e}")

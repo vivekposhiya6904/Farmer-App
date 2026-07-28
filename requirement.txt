@@ -1,3 +1,6 @@
-pip install pymongo
-pip install requests
-pip install apscheduler
+pymongo
+requests
+apscheduler
+google-api-python-client
+google-auth-oauthlib
+google-auth-httplib2

@@ -10,6 +10,7 @@ import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.crop_price_service import daily_update, get_database_stats
+from app.services.crop_intelligence_service import crop_intelligence_service
 
 # Configure logging
 logging.basicConfig(
@@ -22,7 +23,7 @@ logger = logging.getLogger(__name__)
 scheduler = BackgroundScheduler()
 
 def run_crop_update():
-    """Function to run crop price update"""
+    """Function to run crop price update and trigger intelligence calculations"""
     try:
         logger.info("="*50)
         logger.info("🕐 SCHEDULED CROP PRICE UPDATE STARTED")
@@ -46,11 +47,17 @@ def run_crop_update():
             logger.info(f"After update - Range: {after_stats.get('oldest_date', 'None')} → {after_stats.get('newest_date', 'None')}")
         else:
             logger.info("ℹ️ No new crop price data available")
+
+        # Automatically update crop intelligence insights cache and alerts matching
+        logger.info("🔄 Running Crop Intelligence System processing...")
+        insights_count = crop_intelligence_service.precalculate_all_insights()
+        alerts_count = crop_intelligence_service.process_pending_alerts()
+        logger.info(f"✅ Crop Intelligence System processed: {insights_count} cached insights, {alerts_count} alerts triggered.")
         
         logger.info("="*50)
         
     except Exception as e:
-        logger.error(f"❌ Error in crop price update: {e}", exc_info=True)
+        logger.error(f"❌ Error in crop price update / intelligence: {e}", exc_info=True)
 
 def start_scheduler():
     """Start the background scheduler when FastAPI starts"""

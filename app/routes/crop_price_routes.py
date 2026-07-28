@@ -1,7 +1,10 @@
 # app/routes/crop_price_routes.py
-from fastapi import APIRouter, HTTPException, status, Query, Depends
+from fastapi import APIRouter, HTTPException, status, Query, Depends, Path
 from typing import Optional, List
+from pydantic import BaseModel, Field
 from app.services.crop_price_query_service import crop_price_query_service
+from app.services.crop_intelligence_service import crop_intelligence_service
+from app.utils.auth_middleware import get_current_user, JWTBearer
 from app.models.crop_price_model import (
     DistrictResponse,
     CommodityResponse,
@@ -314,4 +317,262 @@ async def get_varieties(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to retrieve varieties"
+        )
+
+
+@router.get("/top-markets", status_code=status.HTTP_200_OK)
+async def get_top_markets(
+    commodity: str = Query(..., description="Crop / Commodity name"),
+    district: Optional[str] = Query(None, description="Optional District name filter")
+):
+    """Rank markets for a commodity based on pricing, trend stability, and arrival competition"""
+    try:
+        commodity = commodity.strip().title()
+        if district:
+            district = district.strip().title()
+        
+        markets = crop_intelligence_service.get_top_markets(commodity, district)
+        return {
+            "success": True,
+            "message": f"Top markets for {commodity} retrieved successfully",
+            "data": {
+                "commodity": commodity,
+                "district": district,
+                "markets": markets
+            }
+        }
+    except Exception as e:
+        logger.error(f"Error in get_top_markets: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve top markets"
+        )
+
+
+@router.get("/insights", status_code=status.HTTP_200_OK)
+async def get_crop_insights(
+    commodity: str = Query(..., description="Crop / Commodity name"),
+    district: str = Query(..., description="District name")
+):
+    """Get crop price trends, market stability metrics, best market choice, and selling recommendations"""
+    try:
+        commodity = commodity.strip().title()
+        district = district.strip().title()
+        
+        insights = crop_intelligence_service.get_insights(commodity, district)
+        return {
+            "success": True,
+            "message": f"Crop intelligence insights for {commodity} in {district} retrieved successfully",
+            "data": insights
+        }
+    except Exception as e:
+        logger.error(f"Error in get_crop_insights: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve crop insights"
+        )
+
+
+class SubscriptionRequest(BaseModel):
+    commodity: str = Field(..., min_length=2, max_length=100)
+    price_threshold: float = Field(..., gt=0.0)
+    condition: str = Field(..., pattern="^(greater_than|less_than)$")
+    market: Optional[str] = Field(None, min_length=2, max_length=100)
+
+
+@router.post("/subscriptions", status_code=status.HTTP_201_CREATED, dependencies=[Depends(JWTBearer())])
+async def create_subscription(
+    sub_data: SubscriptionRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """Subscribe to a price threshold alert for a commodity"""
+    try:
+        user_id = str(current_user.get("id") or current_user.get("_id"))
+        subscription = crop_intelligence_service.add_subscription(
+            user_id=user_id,
+            commodity=sub_data.commodity,
+            price_threshold=sub_data.price_threshold,
+            condition=sub_data.condition,
+            market=sub_data.market
+        )
+        return {
+            "success": True,
+            "message": "Alert subscription created successfully",
+            "data": subscription
+        }
+    except ValueError as val_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
+    except Exception as e:
+        logger.error(f"Error in create_subscription: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create alert subscription"
+        )
+
+
+@router.get("/subscriptions", status_code=status.HTTP_200_OK, dependencies=[Depends(JWTBearer())])
+async def get_subscriptions(
+    current_user: dict = Depends(get_current_user)
+):
+    """Retrieve active alert subscriptions for the authenticated user"""
+    try:
+        user_id = str(current_user.get("id") or current_user.get("_id"))
+        subs = crop_intelligence_service.get_subscriptions(user_id)
+        return {
+            "success": True,
+            "message": "Alert subscriptions retrieved successfully",
+            "data": subs
+        }
+    except Exception as e:
+        logger.error(f"Error in get_subscriptions: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve subscriptions"
+        )
+
+
+@router.delete("/subscriptions/{sub_id}", status_code=status.HTTP_200_OK, dependencies=[Depends(JWTBearer())])
+async def delete_subscription(
+    sub_id: str = Path(..., description="Alert Subscription ID"),
+    current_user: dict = Depends(get_current_user)
+):
+    """Delete a user alert subscription"""
+    try:
+        user_id = str(current_user.get("id") or current_user.get("_id"))
+        success = crop_intelligence_service.delete_subscription(user_id, sub_id)
+        if not success:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found")
+        return {
+            "success": True,
+            "message": "Alert subscription deleted successfully"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in delete_subscription: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to delete subscription"
+        )
+
+
+class FavoriteRequest(BaseModel):
+    commodity: str = Field(..., min_length=2, max_length=100)
+
+
+@router.post("/favorites", status_code=status.HTTP_201_CREATED, dependencies=[Depends(JWTBearer())])
+async def add_favorite(
+    fav_data: FavoriteRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """Save crop to user's favorites list"""
+    try:
+        user_id = str(current_user.get("id") or current_user.get("_id"))
+        favorite = crop_intelligence_service.add_favorite(user_id, fav_data.commodity)
+        return {
+            "success": True,
+            "message": f"Added {fav_data.commodity} to favorites",
+            "data": favorite
+        }
+    except ValueError as val_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
+    except Exception as e:
+        logger.error(f"Error in add_favorite: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to add favorite crop"
+        )
+
+
+@router.get("/favorites", status_code=status.HTTP_200_OK, dependencies=[Depends(JWTBearer())])
+async def get_favorites(
+    current_user: dict = Depends(get_current_user)
+):
+    """Retrieve favorite crops list for the user"""
+    try:
+        user_id = str(current_user.get("id") or current_user.get("_id"))
+        favorites = crop_intelligence_service.get_favorites(user_id)
+        return {
+            "success": True,
+            "message": "Favorite crops retrieved successfully",
+            "data": favorites
+        }
+    except Exception as e:
+        logger.error(f"Error in get_favorites: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve favorite crops"
+        )
+
+
+@router.delete("/favorites/{commodity}", status_code=status.HTTP_200_OK, dependencies=[Depends(JWTBearer())])
+async def delete_favorite(
+    commodity: str = Path(..., description="Crop / Commodity name"),
+    current_user: dict = Depends(get_current_user)
+):
+    """Remove crop from user's favorites list"""
+    try:
+        user_id = str(current_user.get("id") or current_user.get("_id"))
+        success = crop_intelligence_service.delete_favorite(user_id, commodity)
+        if not success:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Favorite crop not found")
+        return {
+            "success": True,
+            "message": f"Removed {commodity} from favorites"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in delete_favorite: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to remove favorite crop"
+        )
+
+
+@router.get("/alerts", status_code=status.HTTP_200_OK, dependencies=[Depends(JWTBearer())])
+async def get_alerts(
+    limit: int = Query(20, ge=1, le=100, description="Max alerts to return"),
+    is_read: Optional[bool] = Query(None, description="Filter by read/unread status"),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get crop price threshold alerts generated for the user"""
+    try:
+        user_id = str(current_user.get("id") or current_user.get("_id"))
+        alerts = crop_intelligence_service.get_alerts(user_id, limit, is_read)
+        return {
+            "success": True,
+            "message": "Crop alerts retrieved successfully",
+            "data": alerts
+        }
+    except Exception as e:
+        logger.error(f"Error in get_alerts: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve alerts"
+        )
+
+
+@router.post("/alerts/{alert_id}/read", status_code=status.HTTP_200_OK, dependencies=[Depends(JWTBearer())])
+async def mark_alert_read(
+    alert_id: str = Path(..., description="Crop Alert ID"),
+    current_user: dict = Depends(get_current_user)
+):
+    """Mark crop price alert as read"""
+    try:
+        user_id = str(current_user.get("id") or current_user.get("_id"))
+        success = crop_intelligence_service.mark_alert_read(user_id, alert_id)
+        if not success:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found or already read")
+        return {
+            "success": True,
+            "message": "Alert marked as read successfully"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in mark_alert_read: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to mark alert as read"
         )

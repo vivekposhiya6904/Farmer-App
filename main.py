@@ -9,6 +9,7 @@ from app.config.settings import settings
 from app.database.mongodb import connect_to_mongo, close_mongo_connection
 from app.routes import auth_routes
 from app.routes import crop_price_routes
+from app.routes import community_routes
 
 # Try to import crop price scheduler and service
 try:
@@ -29,6 +30,8 @@ except ImportError as e:
 try:
     from app.scheduler.weather_scheduler import start_weather_scheduler, stop_weather_scheduler
     from app.routes.weather_routes import router as weather_router
+    from app.routes.user_weather_routes import router as user_weather_router
+    from app.routes.crop_advisory_routes import router as crop_advisory_router
     WEATHER_AVAILABLE = True
 except ImportError as e:
     logging.warning(f"Weather module not available: {e}")
@@ -41,6 +44,8 @@ except ImportError as e:
         logging.info("Weather scheduler not available")
     
     weather_router = None
+    user_weather_router = None
+    crop_advisory_router = None
 
 # Configure logging
 logging.basicConfig(
@@ -153,10 +158,13 @@ app.add_middleware(
 # Include routers
 app.include_router(auth_routes.router, prefix="/api")
 app.include_router(crop_price_routes.router)
+app.include_router(community_routes.router)
 
 # Include weather router if available
 if WEATHER_AVAILABLE and weather_router:
     app.include_router(weather_router)
+    app.include_router(user_weather_router)
+    app.include_router(crop_advisory_router)
     logger.info("✅ Weather routes registered")
 
 

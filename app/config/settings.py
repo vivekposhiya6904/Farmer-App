@@ -30,6 +30,13 @@ class Settings:
 
     # Cache settings
     CACHE_TTL_HOURS: int = int(os.getenv("CACHE_TTL_HOURS", "24"))
+    
+    # Weather Reliability settings
+    WEATHER_MAX_RETRIES: int = int(os.getenv("WEATHER_MAX_RETRIES", "3"))
+    WEATHER_RETRY_DELAY: int = int(os.getenv("WEATHER_RETRY_DELAY", "2"))
+    WEATHER_TIMEOUT: int = int(os.getenv("WEATHER_TIMEOUT", "10"))
+    WEATHER_CLEANUP_DAYS_TO_KEEP: int = int(os.getenv("WEATHER_CLEANUP_DAYS_TO_KEEP", "7"))
+    LOGGING_LEVEL: str = os.getenv("LOGGING_LEVEL", "INFO")
 
     
     # Tracked locations for weather
@@ -51,6 +58,10 @@ class Settings:
     # Password validation
     PASSWORD_MIN_LENGTH: int = 8
     
+    # YouTube OAuth settings
+    CLIENT_SECRET_FILE: str = os.getenv("CLIENT_SECRET_FILE", "client_secret.json")
+    TOKEN_FILE: str = os.getenv("TOKEN_FILE", "token.json")
+
     def validate(self):
         """Validate required settings"""
         if not self.JWT_SECRET_KEY:
@@ -60,8 +71,6 @@ class Settings:
         # Weather API key is optional - system will work without it (returns mock data)
         if not self.WEATHER_API_KEY:
             print("⚠️ WEATHER_API_KEY not set. Weather features will use mock data.")
-
-    # Add to Settings class:
 
 
 settings = Settings()

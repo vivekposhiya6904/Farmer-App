@@ -291,16 +291,23 @@ class CropPriceQueryService:
             if not self._ensure_collection():
                 return []
             
-            # Get the latest date in database
-            latest_date_doc = self.collection.find_one(
-                {},
-                {"arrival_date": 1}
-            ).sort("arrival_date", -1)
-            
-            if not latest_date_doc:
+            # Get distinct dates and sort chronologically to find the latest
+            dates = self.collection.distinct("arrival_date")
+            if not dates:
                 return []
+                
+            parsed_dates = []
+            for d in dates:
+                try:
+                    parsed_dates.append((datetime.strptime(d, "%d/%m/%Y"), d))
+                except ValueError:
+                    continue
             
-            latest_date = latest_date_doc.get("arrival_date")
+            if not parsed_dates:
+                return []
+                
+            parsed_dates.sort(key=lambda x: x[0])
+            latest_date = parsed_dates[-1][1]
             
             # Build query
             query = {
