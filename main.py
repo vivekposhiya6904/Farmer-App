@@ -136,6 +136,12 @@ async def lifespan(app: FastAPI):
         logger.error(f"Error closing MongoDB: {e}")
 
 
+import os
+from fastapi.staticfiles import StaticFiles
+
+# Ensure uploads directory exists
+os.makedirs("uploads/images", exist_ok=True)
+
 # Create FastAPI application
 app = FastAPI(
     title="Farmer Assistance API",
@@ -154,6 +160,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Mount static uploads directory
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 # Include routers
 app.include_router(auth_routes.router, prefix="/api")

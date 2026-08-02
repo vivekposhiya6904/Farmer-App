@@ -60,6 +60,32 @@ def create_indexes():
         logger.info("✅ Created unique index on mobile")
         users_collection.create_index("is_active")
         logger.info("✅ Created index on is_active")
+        users_collection.create_index([("full_name", 1), ("village", 1), ("district", 1)])
+        logger.info("✅ Created search index on users (full_name, village, district)")
+
+        # Community posts collection indexes
+        community_posts_collection = db["community_posts"]
+        community_posts_collection.create_index([("is_deleted", 1), ("created_at", -1)])
+        community_posts_collection.create_index([("crop_tag", 1), ("is_deleted", 1), ("created_at", -1)])
+        community_posts_collection.create_index([("author_id", 1), ("is_deleted", 1), ("created_at", -1)])
+        community_posts_collection.create_index([("content", "text"), ("crop_tag", "text"), ("author_name", "text"), ("location", "text")])
+        logger.info("✅ Created search and feed indexes for community_posts collection")
+
+        # Community notifications collection indexes
+        notifications_col = db["community_notifications"]
+        notifications_col.create_index([("recipient_user_id", 1), ("created_at", -1)])
+        notifications_col.create_index([("recipient_user_id", 1), ("is_read", 1)])
+        logger.info("✅ Created indexes for community_notifications collection")
+
+        # Community moderation collection indexes
+        reports_col = db["community_reports"]
+        reports_col.create_index([("reporter_id", 1), ("target_type", 1), ("target_id", 1)], unique=True)
+        reports_col.create_index([("target_id", 1)])
+
+        blocks_col = db["user_blocks"]
+        blocks_col.create_index([("blocker_id", 1), ("blocked_id", 1)], unique=True)
+        blocks_col.create_index([("blocker_id", 1)])
+        logger.info("✅ Created unique indexes for community_reports and user_blocks collections")
         
         # Crop prices collection indexes
         crop_prices_collection = db["crop_prices"]

@@ -1,3 +1,5 @@
-from app.database.mongodb import db
+from app.database.mongodb import connect_to_mongo
 
-print(db.name)
+if __name__ == "__main__":
+    db = connect_to_mongo()
+    print(db.name)

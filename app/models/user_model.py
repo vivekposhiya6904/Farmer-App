@@ -67,3 +67,13 @@ class UserModel:
             # Remove sensitive fields
             user.pop("password_hash", None)
         return user
+
+    def update_user_profile(self, user_id: str, profile_data: Dict[str, Any]) -> bool:
+        """Update farmer profile details (bio, location, images)"""
+        from bson import ObjectId
+        profile_data["updated_at"] = datetime.utcnow()
+        result = self.collection.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": profile_data}
+        )
+        return result.modified_count > 0
